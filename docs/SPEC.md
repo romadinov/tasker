@@ -36,6 +36,9 @@ Choosing a view clears the search box (a search otherwise replaces the view's co
 - **Double-click** edits the title (also folders/projects/tags anywhere via `RenamableName`).
 - **Return** on a selected row creates a new action right below it in edit mode (on a project: at its top; on a folder:
   a new project). Return while editing saves and starts the next one.
+- **Several selected**: the inspector edits them all. Project, Tags, Flagged, Defer, Planned, Due and Estimate are shown.
+  A field where they differ says Mixed, and setting it sets every item. Tags on only some items show a count (Home 2/5).
+  Adding a tag puts it on all; clicking a tag removes it from all.
 - **Space** completes, **F** flags — only when no text field is being edited.
 - Tags field: each tag has an **×**; Backspace in the empty field removes the last tag; **Escape restores** the tags
   as they were when the field opened; clicking away keeps changes.

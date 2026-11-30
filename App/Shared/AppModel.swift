@@ -494,6 +494,10 @@ final class AppModel {
         perform(on ? "Flag" : "Unflag") { tx in for id in ids { tx.setTask(id, F.flagged, .bool(on)) } }
     }
 
+    func setFlag(_ ids: [String], _ on: Bool) {
+        perform(on ? "Flag" : "Unflag") { tx in for id in ids { tx.setTask(id, F.flagged, .bool(on)) } }
+    }
+
     func setDate(_ ids: [String], _ field: String, _ date: Date?) {
         perform("Change Date") { tx in for id in ids { tx.setTask(id, field, .date(date)) } }
     }

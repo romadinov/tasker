@@ -606,6 +606,16 @@ enum DebugSnapshots {
             }
         }))
         steps.append(("quick-entry", { model.editingPerspective = nil; QuickEntryController.shared.show(capture: .init()) }))
+        steps.append(("multi-select", {
+            model.sidebar = .inbox
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                model.selection = Set(model.sections().flatMap(\.rows).filter { $0.kind == .task }.prefix(4).map(\.id))
+            }
+        }))
+        // TASKER_SNAPSHOT_ONLY=name,name renders just those steps.
+        if let only = ProcessInfo.processInfo.environment["TASKER_SNAPSHOT_ONLY"]?.split(separator: ",").map(String.init) {
+            steps = steps.filter { only.contains($0.0) }
+        }
 
         if ProcessInfo.processInfo.environment["TASKER_STRESS"] != nil {
             // Rapidly flip between perspectives with and without a sidebar (toolbar race regression test).

@@ -114,12 +114,13 @@ struct DateRow: View {
 
 struct EstimateRow: View {
     let minutes: Int?
+    var mixed = false
     let set: (Int?) -> Void
     var body: some View {
         HStack {
             Label("Estimate", systemImage: "clock")
             Spacer()
-            Menu(minutes.map(Fmt.estimate) ?? "None") {
+            Menu(mixed ? "Mixed" : minutes.map(Fmt.estimate) ?? "None") {
                 ForEach([5, 10, 15, 30, 45, 60, 90, 120, 240], id: \.self) { m in Button(Fmt.estimate(m)) { set(m) } }
                 Divider()
                 Button("None") { set(nil) }
@@ -349,20 +350,147 @@ struct TagListInspector: View {
     }
 }
 
+/// Several items selected: edit the fields they share. A field whose items disagree says "Mixed"; setting it sets all.
 struct MultiInspector: View {
     @Environment(AppModel.self) private var model
     let ids: [String]
+
     var body: some View {
+        let s = model.snapshot
+        let tasks = ids.compactMap { s.tasks[$0] }
+        let taskIDs = tasks.map(\.id)
+        let actions = tasks.filter { !$0.isProject }
         Form {
-            Text("\(ids.count) items selected").font(.headline)
-            Button("Complete") { model.toggleComplete(ids) }
-            Button("Flag / Unflag") { model.toggleFlag(ids) }
-            Button("Move To…") { model.moveTargetFor = ids }
-            DateRow(label: "Defer all", icon: "moon.zzz", date: nil, defaultHour: 0) { model.setDate(ids, F.deferDate, $0) }
-            DateRow(label: "Due all", icon: "calendar", date: nil, defaultHour: 17) { model.setDate(ids, F.dueDate, $0) }
-            Button("Delete", role: .destructive) { model.deleteItems(ids) }
+            Section {
+                Text("\(ids.count) items selected").font(.headline)
+                HStack {
+                    Button("Complete") { model.toggleComplete(taskIDs) }
+                    Button("Move To…") { model.moveTargetFor = ids }
+                    Spacer()
+                    Button("Delete", role: .destructive) { model.deleteItems(ids) }
+                }
+            }
+            if !actions.isEmpty {
+                Section("Project") { MultiProjectRow(ids: actions.map(\.id)) }
+            }
+            if !tasks.isEmpty {
+                Section("Tags") { MultiTagEditor(tasks: tasks) }
+                Section {
+                    let flags = Set(tasks.map(\.flagged))
+                    HStack {
+                        Label("Flagged", systemImage: "flag")
+                        Spacer()
+                        Picker("", selection: Binding<Bool?>(get: { flags.count == 1 ? flags.first : nil },
+                                                             set: { v in if let v { model.setFlag(taskIDs, v) } })) {
+                            if flags.count > 1 { Text("Mixed").tag(Bool?.none) }
+                            Text("Yes").tag(Bool?.some(true))
+                            Text("No").tag(Bool?.some(false))
+                        }
+                        .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    }
+                    MultiDateRow(label: "Defer", icon: "moon.zzz", dates: tasks.map(\.deferDate), defaultHour: 0) { model.setDate(taskIDs, F.deferDate, $0) }
+                    MultiDateRow(label: "Planned", icon: "calendar.badge.clock", dates: tasks.map(\.plannedDate), defaultHour: 9) { model.setDate(taskIDs, F.plannedDate, $0) }
+                    MultiDateRow(label: "Due", icon: "calendar", dates: tasks.map(\.dueDate), defaultHour: 17) { model.setDate(taskIDs, F.dueDate, $0) }
+                    let estimates = Set(tasks.map(\.estimatedMinutes))
+                    EstimateRow(minutes: estimates.count == 1 ? estimates.first! : nil, mixed: estimates.count > 1) { m in
+                        model.perform("Estimate") { tx in for id in taskIDs { tx.setTask(id, F.estimate, .optional(m)) } }
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// A date for several items: the shared date, or "Mixed" with a way to set or clear it on all.
+struct MultiDateRow: View {
+    let label: String
+    let icon: String
+    let dates: [Date?]
+    let defaultHour: Int
+    let set: (Date?) -> Void
+
+    var body: some View {
+        let distinct = Set(dates)
+        if distinct.count > 1 {
+            HStack {
+                DateRow(label: label, icon: icon, date: nil, defaultHour: defaultHour, set: set)
+                Button { set(nil) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.borderless)
+                    .help("Clear on all")
+            }
+            .help("Mixed: the selected items have different \(label.lowercased()) dates")
+        } else {
+            DateRow(label: label, icon: icon, date: distinct.first ?? nil, defaultHour: defaultHour, set: set)
+        }
+    }
+}
+
+struct MultiProjectRow: View {
+    @Environment(AppModel.self) private var model
+    let ids: [String]
+
+    var body: some View {
+        let s = model.snapshot
+        let projects = Set(ids.map { s.info[$0]?.projectID })
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if projects.count > 1 {
+                    Image(systemName: "circle.grid.2x2").foregroundStyle(.secondary)
+                    Text("Mixed").foregroundStyle(.secondary)
+                } else if (projects.first ?? nil) != nil {
+                    Image(systemName: "circle.grid.2x2").foregroundStyle(Palette.project)
+                    Text(s.path(of: ids[0])).lineLimit(2)
+                } else {
+                    Image(systemName: "tray").foregroundStyle(.secondary)
+                    Text("Inbox")
+                }
+                Spacer()
+                if projects.contains(where: { $0 != nil }) {
+                    Button { model.assignProject(ids, nil) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .buttonStyle(.borderless)
+                        .help("Move all back to the Inbox")
+                }
+            }
+            AutocompleteField(placeholder: "Move all to project…", icon: "circle.grid.2x2",
+                              suggestions: { Lookup.projects(model.snapshot, $0) },
+                              isExisting: { model.snapshot.project(atPath: $0) != nil },
+                              createLabel: Lookup.newProjectLabel,
+                              onPick: { model.assignProject(ids, $0.id) },
+                              onCreate: { name in model.assignProject(ids, model.createProject(named: name)) })
+        }
+    }
+}
+
+/// Tags across several items: a tag on all of them shows plainly, on some with a count. Click a tag to remove it
+/// from all; add one to put it on all.
+struct MultiTagEditor: View {
+    @Environment(AppModel.self) private var model
+    let tasks: [TaskItem]
+
+    var body: some View {
+        let s = model.snapshot
+        let ids = tasks.map(\.id)
+        var counts: [String: Int] = [:]
+        for t in tasks { for tag in t.tagIDs { counts[tag, default: 0] += 1 } }
+        let present = s.orderedTags.map(\.tag).filter { counts[$0.id] != nil }
+        let onAll = Set(present.filter { counts[$0.id] == tasks.count }.map(\.id))
+        return VStack(alignment: .leading, spacing: 6) {
+            if !present.isEmpty {
+                FlowTags(names: present.map { ($0.id, counts[$0.id] == tasks.count ? $0.name : "\($0.name) \(counts[$0.id]!)/\(tasks.count)") }) { id in
+                    model.perform("Remove Tag") { tx in for t in ids { tx.setTag(t, id, false) } }
+                }
+                .help("Click a tag to remove it from all selected items")
+            }
+            AutocompleteField(placeholder: "Add tag to all…", icon: "tag",
+                              suggestions: { Lookup.tags(model.snapshot, $0, excluding: onAll) },
+                              createLabel: { "New tag “\($0)”" },
+                              onPick: { tag in model.perform("Add Tag") { tx in for t in ids { tx.setTag(t, tag.id, true) } } },
+                              onCreate: { name in
+                                  let tag = model.createTag(named: name)
+                                  model.perform("Add Tag") { tx in for t in ids { tx.setTag(t, tag, true) } }
+                              })
+        }
     }
 }
 
